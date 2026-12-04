@@ -1,0 +1,29 @@
+// apps/server/src/modules/checks/checks/inefficient-pmax-spend/profile.ts
+//
+// How the issue detail and its AI analysis treat this check's issues (docs/CHECK_PORTING.md).
+// No shared sources: the payload carries the window, the baseline and the cost-of-sale context,
+// which is what separates a campaign that has stopped converting from one that is converting
+// expensively.
+
+import type { IssueAnalysisCheckProfile } from '@argos/types';
+
+export const inefficientPmaxSpendProfile: IssueAnalysisCheckProfile = {
+  payloadNotes: [
+    'One issue per ENABLED Performance Max campaign that spent at least $30 over the last three days and is either returning nothing or returning too little against its cost-of-sale target. The window is three days, not the 7 to 30 every other performance check here uses, because a Performance Max campaign can lose a week of budget before a 30-day average notices.',
+    'payload.issueType is the issue discriminator and has two live values. stop_loss means the campaign spent on three or more consecutive trailing days and took no conversions at all, on a campaign whose baseline proves it converts. active_hangover means it is converting but at more than 1.5x its cost-of-sale target, with an elevated CPC, on at least 2 of the 3 days individually, and not recovering within the window. They have different fixes, and a campaign can move from one to the other, which is why they are separate issues rather than one.',
+    'A third value, reach_expansion, exists in the type but nothing emits it. The branch tests segments.ad_network_type against strings while google-ads-api returns it as a number, so it never fired in the legacy alert either. Reviving it needs a decision about which network codes count as reach: the legacy three map to 4, 8 and 12, and the portfolio also serves on 7 MIXED, 11 GMAIL and 13 MAPS. If an issue ever carries this value, something is wrong.',
+    'payload.spend3d is the primary measure, not cos_ratio. The stop-loss branch has no cost of sale at all, so every stop-loss issue would show a blank primary measure if the ratio were chosen. Spend exists on every branch.',
+    "payload.consecutiveDaysNoConversion counts trailing days with spend and no conversions over all fourteen days, not just the three-day window, so it is the campaign's real run and should increment by one each morning the issue persists. A stop-loss issue that disappears without a conversion means the campaign stopped spending, which is a different outcome from recovery.",
+    'payload.cos, targetCos and cosRatio are null on every stop-loss issue, because the campaign earned nothing. On an active hangover, cos and targetCos are fractions: 0.33 is a 33% cost-of-sale target. cosRatio is cos divided by targetCos.',
+    "payload.targetCos comes from reporting_targets for the campaign's reporting_ tier (payload.tierName). A target of 1 or more is the ExCOS marker, meaning the tier is deliberately kept out of cost-of-sale reporting, and is read as no target rather than a 100% one. The legacy alert averaged the site's targets when no tier matched, which on a site whose only target is the marker produced exactly 1 and silently disabled the active-hangover branch for that client.",
+    "A campaign with no usable target is still tested for stop loss, because that branch reads conversions and never touches revenue. Measured 10 October 2026, one of the ten issues is in exactly that state. payload.noTarget lists the account's campaigns that spent enough to be judged but could not reach the hangover branch, with their spend and their reporting_ labels — worth reading when a client seems to produce only stop-loss issues.",
+    "payload.weakZeroRun lists campaigns whose zero run was real but too short to mean anything at their own conversion rate: the stop-loss branch also requires 3 conversions expected across the run (baseline conversions / 11 x days in the run). A campaign with 3 baseline conversions in 11 days goes 3 days without one by chance about half the time, which is what most of the first production run's stop losses were measuring. Each entry carries the spend, the baseline conversions, the run length and the expectation.",
+    "payload.lagAdjusted says whether conversion value was grossed up by conversion_lag_automation. Only conversion value is adjusted, never the conversion count, and always by the search factor. This correction carries more weight here than in any other check in the area: a three-day window sits one to three days back, where the portfolio-average factors are roughly 1.40, 1.35 and 1.32, so most of the window's value has not landed yet. The stop-loss branch does not read revenue, which is part of why it produces most of the output.",
+    'Severity: high for a stop loss, or for an active hangover above 3x target. Medium for a hangover between 1.5x and 3x. Never critical: that is reserved for outages. Both levels came down one on 13 October 2026, after the first three production days opened 29 issues, 25 of them critical stop losses.',
+    'Measures: spend_3d (primary), consecutive_days_no_conversion, and cos_ratio only where the campaign earned something and has a target.',
+    'Closure: a stop-loss issue closes on the first conversion, an active hangover when cost of sale falls back under 1.5x target. Both also close if the campaign drops under $30 of three-day spend, which on a paused campaign is the right answer, since pausing is one of the fixes the next step suggests.',
+    'The query filters on spend above zero, so a day with no spend is absent rather than zero. A campaign that pauses mid-window loses those days entirely and the days either side read as consecutive, which the trailing count cannot see.',
+  ].join('\n'),
+  changeResourceTypes: ['CAMPAIGN', 'CAMPAIGN_BUDGET', 'CAMPAIGN_ASSET', 'ASSET_GROUP'],
+  products: null,
+};
